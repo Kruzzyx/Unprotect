@@ -1158,7 +1158,7 @@ chmod 644 "$REMOTE_PATH"
 
 echo "âœ… Proteksi Anti Akses Server Controller berhasil dipasang!"
 echo "ðŸ“‚ Lokasi file: $REMOTE_PATH"
-echo "ðŸ—‚ï¸ Backup file lama: $BACKUP_PATH (jika sebelumnya ada)"
+echo "ðŸ—‚ï¸� Backup file lama: $BACKUP_PATH (jika sebelumnya ada)"
 echo "ðŸ”’ Hanya Admin (ID 1) yang bisa Akses Server Controller."
 __KRUZZY_8__
 }
@@ -1990,25 +1990,86 @@ if ! grep -q "ProtectAlert::class" "$K"; then
   awk '/\x27web\x27 => \[/{w=1} w && /^[[:space:]]*\],/{print "            \\Pterodactyl\\Http\\Middleware\\ProtectAlert::class,"; w=0} {print}' "$K" > /tmp/Kernel.php && cat /tmp/Kernel.php > "$K"
 fi
 grep -q "ProtectAlert::class" "$K" || { echo "❌ Gagal daftar middleware"; exit 1; }
-if ! grep -q "protect-popup" "$L"; then
-  cat > /tmp/popup.html <<'EOF'
-@if(session('protect_pesan'))
-<div id="protect-popup" style="position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:15px">
-  <div class="alert alert-danger text-center" style="max-width:420px;width:100%">
-    <h4>&#10006; {{ config('protect.judul') }}</h4>
-    <p>{{ session('protect_pesan') }}</p><br>
-    <button type="button" class="btn btn-default" onclick="document.getElementById('protect-popup').remove()">{{ config('protect.tombol') }}</button>
-  </div>
-</div>
-@endif
-EOF
-  sed -i '/<\/body>/e cat /tmp/popup.html' "$L"
-fi
+sed -i "/^@if(session('protect_pesan'))$/,/^@endif$/d" "$L"
+W="$P/resources/views/templates/wrapper.blade.php"
+mkdir -p "$P/resources/views/protect" "$P/storage/app"
+cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
+@php
+    $f = storage_path('app/protect_developer');
+    $data = [
+        'dev' => is_file($f) ? trim(file_get_contents($f)) : 'KruzzyX',
+        'judul' => config('protect.judul', 'Akses Gagal'),
+        'tombol' => config('protect.tombol', 'Oke'),
+        'pesan' => session('protect_pesan'),
+    ];
+@endphp
+<script>
+(function () {
+  var d = {!! json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) !!};
+  function up(s) { s = String(s); return (s.normalize ? s.normalize('NFKC') : s).toUpperCase(); }
+  function el(tag, css, text) {
+    var e = document.createElement(tag);
+    e.style.cssText = css;
+    if (text) e.textContent = text;
+    return e;
+  }
+  function show(msg) {
+    if (!document.body) return document.addEventListener('DOMContentLoaded', function () { show(msg); });
+    var old = document.getElementById('protect-popup');
+    if (old) old.remove();
+    var bg = el('div', 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px');
+    bg.id = 'protect-popup';
+    var card = el('div', 'background:#fff;border-radius:10px;overflow:hidden;width:100%;max-width:340px;text-align:center;font-family:sans-serif');
+    var body = el('div', 'padding:16px 20px 20px');
+    var btn = el('button', 'display:block;width:100%;border:0;border-radius:6px;background:#a32d2d;color:#fff;padding:10px;font-size:14px;font-weight:bold', up(d.tombol));
+    btn.type = 'button';
+    btn.onclick = function () {
+      bg.remove();
+      if (location.pathname.indexOf('/server/') === 0) location.href = '/';
+    };
+    card.appendChild(el('div', 'background:#a32d2d;color:#fff;padding:12px;font-size:36px', '\u26A0'));
+    body.appendChild(el('div', 'color:#222;font-size:17px;font-weight:bold', up(d.judul) + ' BY @' + d.dev));
+    body.appendChild(el('div', 'color:#555;font-size:13px;margin:8px 0 16px', up(msg)));
+    body.appendChild(btn);
+    card.appendChild(body);
+    bg.appendChild(card);
+    document.body.appendChild(bg);
+  }
+  console.log('DEVELOPER PROTECT: ' + d.dev);
+  if (d.pesan) show(d.pesan);
 
+  // error 403 di halaman server (tampilan React)
+  var open = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    this.addEventListener('load', function () {
+      if (this.status !== 403 || String(url).indexOf('/api/client/servers/') === -1) return;
+      var msg = 'Akses ditolak';
+      try {
+        var r = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
+        msg = r.errors[0].detail || msg;
+      } catch (e) {}
+      show(msg);
+    });
+    return open.apply(this, arguments);
+  };
+})();
+</script>
+EOF
+printf '%s' "${DEV:-KruzzyX}" > "$P/storage/app/protect_developer"
+chmod 644 "$P/storage/app/protect_developer"
+for f in "$L" "$W"; do
+  [ -f "$f" ] || { echo "⚠️ Tidak ada: $f"; continue; }
+  [ -f "$f.orig_kruzzy" ] || cp "$f" "$f.orig_kruzzy"
+  grep -q "protect.popup" "$f" || sed -i "/<\/body>/i @include('protect.popup')" "$f"
+done
 cd "$P" && php artisan config:clear </dev/null && php artisan view:clear </dev/null
 echo "✅ Alert popup terpasang"
 __ALERT__
 }
+
+read -rp "INPUT DEVELOPER PROTECT [KruzzyX]: " DEV
+DEV=$(printf '%s' "${DEV#@}" | tr -cd 'A-Za-z0-9_.-')
+export DEV="${DEV:-KruzzyX}"
 
 while true; do
 echo; echo "===== KRUZZY PROTECT ====="
