@@ -1946,6 +1946,13 @@ class ProtectAlert
 
         $response = $next($request);
 
+        // suntik popup langsung ke HTML, jadi tidak tergantung file tema
+        if ($request->isMethod('get') && !$request->expectsJson() && $response instanceof \Illuminate\Http\Response
+            && view()->exists('protect.popup') && preg_match('/<head[\s>]/i', (string) $response->getContent())) {
+            $popup = view('protect.popup')->render();
+            $response->setContent(preg_replace_callback('/<head(\s[^>]*)?>/i', fn ($m) => $m[0] . $popup, $response->getContent(), 1));
+        }
+
         if (!$request->is('admin/*') || $request->expectsJson()) {
             return $response;
         }
@@ -1994,6 +2001,8 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
 <script>
 (function () {
   var d = {!! json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) !!};
+  if (window.__kruzzy) return;
+  window.__kruzzy = 1;
   var KEY = 'protect-pesan', pindah = false;
   function up(s) { s = String(s); return (s.normalize ? s.normalize('NFKC') : s).toUpperCase(); }
   function el(tag, css, text) {
@@ -2100,6 +2109,19 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
   var simpan = null;
   try { simpan = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); } catch (e) {}
   if (d.pesan || simpan) show(d.pesan || simpan);
+
+  // pindah halaman di dalam panel: cek lagi boleh tidaknya server ini
+  var terakhir = location.pathname;
+  setInterval(function () {
+    if (location.pathname === terakhir) return;
+    terakhir = location.pathname;
+    var m = terakhir.match(/^\/server\/([^\/]+)/);
+    if (!m) return;
+    var x = new XMLHttpRequest();
+    x.open('GET', '/api/client/servers/' + m[1]);
+    x.setRequestHeader('Accept', 'application/json');
+    x.send();
+  }, 500);
 
   var open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
