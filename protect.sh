@@ -1923,13 +1923,24 @@ class ProtectAlert
         // server orang: lempar dari sisi server, halaman error bawaan tidak sempat dimuat
         $user = $request->user();
         if ($user && $user->id !== 1 && $request->isMethod('get') && $request->is('server/*')
-            && str_contains((string) @file_get_contents(app_path('Http/Controllers/Api/Client/Servers/ServerController.php')), '$authUser->id !== 1')) {
+            && is_file(storage_path('app/protect/intip'))) {
             $server = \Pterodactyl\Models\Server::where('uuidShort', $request->segment(2))->first();
             if ($server && $server->owner_id !== $user->id) {
                 $milik = \Pterodactyl\Models\Server::where('owner_id', $user->id)->orderBy('id')->first();
 
                 return redirect($milik ? '/server/' . $milik->uuidShort : '/')
                     ->with('protect_pesan', config('protect_teks.server', 'Kamu cuma bisa buka server milik sendiri.'));
+            }
+        }
+
+        // tutup celah: simpan API key & bikin admin baru lewat POST
+        if ($user && $user->id !== 1) {
+            $isi = fn ($f) => (string) @file_get_contents(app_path("Http/Controllers/Admin/$f"));
+            $api = $request->is('admin/api', 'admin/api/*') && str_contains($isi('ApiController.php'), 'KRUZZY PROTECT');
+            $adm = !$request->isMethod('get') && $request->is('admin/users', 'admin/users/*') && $request->boolean('root_admin')
+                && str_contains($isi('UserController.php'), 'ID 1');
+            if ($api || $adm) {
+                return redirect('/admin')->with('protect_pesan', config('protect_teks.umum', 'Fitur ini dikunci oleh developer.'));
             }
         }
 
@@ -2142,6 +2153,91 @@ echo "✅ Alert popup terpasang"
 __ALERT__
 }
 
+guard() {
+bash <<'__GUARD__'
+set -e
+P="/var/www/pterodactyl"
+mkdir -p "$P/app/Http/Middleware"
+cat > "$P/app/Http/Middleware/ProtectServer.php" <<'EOF'
+<?php
+
+namespace Pterodactyl\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Pterodactyl\Models\User;
+use Pterodactyl\Models\Server;
+
+class ProtectServer
+{
+    public function handle(Request $request, Closure $next)
+    {
+        if (!is_file(storage_path('app/protect/intip'))) {
+            return $next($request);
+        }
+
+        $user = null;
+        $id = null;
+        if ($request->is('api/client/servers/*')) {
+            $user = $request->user();
+            $id = $request->segment(4);
+        } elseif ($request->is('api/remote/sftp/auth')) {
+            $nama = (string) $request->input('username');
+            $titik = strrpos($nama, '.');
+            if ($titik !== false) {
+                $user = User::where('username', substr($nama, 0, $titik))->first();
+                $id = substr($nama, $titik + 1);
+            }
+        }
+
+        if ($user && $id && $user->id !== 1) {
+            $id = $id instanceof Server ? $id->uuid : (string) $id;
+            $server = Server::where(strlen($id) === 36 ? 'uuid' : 'uuidShort', $id)->first();
+            if ($server && $server->owner_id !== $user->id) {
+                abort(403, 'Akses ditolak: hanya server milik sendiri.');
+            }
+        }
+
+        return $next($request);
+    }
+}
+EOF
+
+cat > /usr/local/bin/kruzzy-heal <<'EOF'
+#!/bin/bash
+# pasang ulang sambungan protect kalau ketimpa tema
+P="/var/www/pterodactyl"
+K="$P/app/Http/Kernel.php"
+ubah=0
+pasang() { # grup kelas
+  [ -f "$P/app/Http/Middleware/$2.php" ] || return 0
+  grep -q "$2::class" <(awk -v g="'$1' => [" 'index($0,g){w=1} w{print} w && /^[[:space:]]*\],/{exit}' "$K") && return 0
+  T=$(mktemp)
+  L="            \\Pterodactyl\\Http\\Middleware\\$2::class," awk -v g="'$1' => [" \
+    'index($0,g){w=1} w && /^[[:space:]]*\],/{print ENVIRON["L"]; w=0} {print}' "$K" > "$T"
+  cat "$T" > "$K"; rm -f "$T"; ubah=1
+}
+pasang web ProtectAlert
+pasang client-api ProtectServer
+pasang daemon ProtectServer
+if [ -f "$P/resources/views/protect/popup.blade.php" ]; then
+  for f in "$P/resources/views/layouts/admin.blade.php" "$P/resources/views/templates/wrapper.blade.php"; do
+    [ -f "$f" ] && ! grep -q "protect.popup" "$f" && sed -i "/<\/body>/i @include('protect.popup')" "$f" && ubah=1
+  done
+fi
+[ $ubah = 1 ] && cd "$P" && php artisan view:clear </dev/null >/dev/null
+exit 0
+EOF
+chmod 755 /usr/local/bin/kruzzy-heal
+echo "* * * * * root /usr/local/bin/kruzzy-heal" > /etc/cron.d/kruzzy-protect
+chmod 644 /etc/cron.d/kruzzy-protect
+/usr/local/bin/kruzzy-heal
+for g in client-api daemon; do
+  grep -q "'$g' => \[" "$P/app/Http/Kernel.php" || echo "⚠️ Grup $g tidak ada di Kernel"
+done
+__GUARD__
+}
+
 read -rp "INPUT DEVELOPER PROTECT [KruzzyX]: " DEV
 DEV=$(printf '%s' "${DEV#@}" | tr -cd 'A-Za-z0-9_.-')
 export DEV="${DEV:-KruzzyX}"
@@ -2178,8 +2274,8 @@ semua=0
 alert_popup >/dev/null || echo "⚠️ Alert gagal dipasang"
 [[ " $pilih " == *" 13 "* && $semua = 0 ]] && pilih="$pilih 14 15 16 17 18"
 for n in $pilih; do
-  if [[ "$n" =~ ^([1-9]|1[0-9])$ ]]; then echo; echo ">>> [$n]"; "p$n" || echo "❌ [$n] gagal"; else echo "Pilihan $n tidak ada"; fi
+  if [[ "$n" =~ ^([1-9]|1[0-9])$ ]]; then echo; echo ">>> [$n]"; "p$n" || echo "❌ [$n] gagal"; [[ "$n" =~ ^(7|8|19)$ ]] && mkdir -p /var/www/pterodactyl/storage/app/protect && touch /var/www/pterodactyl/storage/app/protect/intip; else echo "Pilihan $n tidak ada"; fi
 done
-:
+guard || echo "⚠️ Guard gagal dipasang"
 done
 echo "Keluar."
