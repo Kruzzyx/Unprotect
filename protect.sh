@@ -1970,6 +1970,7 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
 <script>
 (function () {
   var d = {!! json_encode($data, JSON_HEX_TAG | JSON_HEX_AMP) !!};
+  var KEY = 'protect-pesan', pindah = false;
   function up(s) { s = String(s); return (s.normalize ? s.normalize('NFKC') : s).toUpperCase(); }
   function el(tag, css, text) {
     var e = document.createElement(tag);
@@ -1977,73 +1978,117 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
     if (text) e.textContent = text;
     return e;
   }
-  function rgb(c) { var m = String(c).match(/[\d.]+/g); return m && (m.length < 4 || +m[3] > 0) ? m.slice(0, 3).map(Number) : null; }
-  function mix(a, b, p) { return 'rgb(' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * p); }).join(',') + ')'; }
-  // warna diambil dari tema panel yang lagi dipakai
-  function tema() {
-    var w = document.querySelector('.content-wrapper');
-    var bg = (w && rgb(getComputedStyle(w).backgroundColor)) || rgb(getComputedStyle(document.body).backgroundColor) || [51, 64, 77];
-    var gelap = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 < 140;
-    var putih = [255, 255, 255], hitam = [0, 0, 0];
-    return {
-      bg: mix(bg, bg, 0),
-      card: mix(bg, putih, gelap ? 0.08 : 0.9),
-      head: mix(bg, hitam, gelap ? 0.25 : 0.08),
-      teks: gelap ? '#f5f7fa' : '#1f2933',
-      teks2: gelap ? '#cbd2d9' : '#52606d',
-      garis: gelap ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.12)'
-    };
+  function ready(fn) { document.body ? fn() : document.addEventListener('DOMContentLoaded', fn); }
+  // cari warna aksen tema: warna paling dominan & paling "berwarna" di layar
+  function aksen() {
+    var skor = {}, list = document.body.querySelectorAll('*');
+    function hitung(str, bobot) {
+      (String(str).match(/rgba?\([^)]+\)/g) || []).forEach(function (c) {
+        var m = c.match(/[\d.]+/g).map(Number);
+        if (m.length > 3 && m[3] < 0.15) return;
+        var max = Math.max(m[0], m[1], m[2]), min = Math.min(m[0], m[1], m[2]), s = max - min;
+        if (s < 40 || max < 60) return;
+        var h = max === m[0] ? (m[1] - m[2]) / s : max === m[1] ? 2 + (m[2] - m[0]) / s : 4 + (m[0] - m[1]) / s;
+        var k = Math.round(((h + 6) % 6) * 2) % 12, n = bobot * s / 255;
+        skor[k] = skor[k] || { n: 0, top: 0, rgb: m };
+        skor[k].n += n;
+        if (n > skor[k].top) { skor[k].top = n; skor[k].rgb = m.slice(0, 3); }
+      });
+    }
+    for (var i = 0; i < list.length && i < 800; i++) {
+      var e = list[i];
+      if (e.closest('#protect-popup') || !e.getClientRects().length) continue;
+      var c = getComputedStyle(e), tombol = /^(A|BUTTON)$/.test(e.tagName) ? 3 : 1;
+      hitung(c.backgroundColor, 2 * tombol);
+      hitung(c.backgroundImage, 2 * tombol);
+      if (parseFloat(c.borderTopWidth) > 0) hitung(c.borderTopColor, 1);
+      if (e.tagName === 'A') hitung(c.color, 1);
+    }
+    var best = Object.keys(skor).sort(function (a, b) { return skor[b].n - skor[a].n; })[0];
+    return best === undefined ? [59, 130, 246] : skor[best].rgb;
   }
+  function campur(a, b, p) { return 'rgb(' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * p); }).join(',') + ')'; }
   function show(msg) {
-    if (!document.body) return document.addEventListener('DOMContentLoaded', function () { show(msg); });
-    var old = document.getElementById('protect-popup');
-    if (old) old.remove();
-    var t = tema(), server = location.pathname.indexOf('/server/') === 0;
-    // di halaman server, latar penuh supaya kotak error bawaan tidak dobel
-    var bg = el('div', 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:' + (server ? t.bg : 'rgba(0,0,0,.65)'));
-    bg.id = 'protect-popup';
-    var card = el('div', 'border-radius:14px;overflow:hidden;width:100%;max-width:390px;text-align:center;font-family:sans-serif;border:1px solid ' + t.garis + ';background:' + t.card);
-    var body = el('div', 'padding:20px 24px 24px');
-    var btn = el('button', 'display:block;width:100%;border:0;border-radius:8px;background:#0967d2;color:#fff;padding:13px;font-size:16px;font-weight:bold', up(d.tombol));
-    btn.type = 'button';
-    btn.onclick = function () {
-      if (server) location.href = '/'; else bg.remove();
-    };
-    card.appendChild(el('div', 'color:#f86a6a;padding:18px;font-size:46px;line-height:1.1;background:' + t.head, '\u26A0'));
-    body.appendChild(el('div', 'font-size:19px;font-weight:bold;color:' + t.teks, up(d.judul) + ' BY @' + d.dev));
-    body.appendChild(el('div', 'font-size:15px;line-height:1.5;margin:10px 0 20px;color:' + t.teks2, up(msg)));
-    body.appendChild(btn);
-    card.appendChild(body);
-    bg.appendChild(card);
-    document.body.appendChild(bg);
+    ready(function () {
+      var old = document.getElementById('protect-popup');
+      if (old) old.remove();
+      var bg = el('div', 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)');
+      bg.id = 'protect-popup';
+      var card = el('div', 'border-radius:14px;overflow:hidden;width:100%;max-width:390px;text-align:center;font-family:inherit;border:1px solid');
+      var icon = el('div', 'padding:18px;font-size:46px;line-height:1.1', '\u26A0');
+      var body = el('div', 'padding:20px 24px 24px');
+      var btn = el('button', 'display:block;width:100%;border:0;border-radius:8px;padding:13px;font-size:16px;font-weight:bold', up(d.tombol));
+      btn.type = 'button';
+      btn.onclick = function () { bg.remove(); };
+      body.appendChild(el('div', 'font-size:19px;font-weight:bold;color:#fff', up(d.judul) + ' BY @' + d.dev));
+      body.appendChild(el('div', 'font-size:15px;line-height:1.5;margin:10px 0 20px;color:#d5dae3', up(msg)));
+      body.appendChild(btn);
+      card.appendChild(icon);
+      card.appendChild(body);
+      bg.appendChild(card);
+      document.body.appendChild(bg);
+      function warnai() {
+        if (!bg.isConnected) return;
+        var a = aksen(), gelap = [12, 14, 24], putih = [255, 255, 255];
+        card.style.background = campur(gelap, a, 0.16);
+        card.style.borderColor = campur(gelap, a, 0.55);
+        icon.style.background = campur(gelap, a, 0.08);
+        icon.style.color = campur(a, putih, 0.25);
+        btn.style.background = campur(a, a, 0);
+        btn.style.color = a[0] * 0.299 + a[1] * 0.587 + a[2] * 0.114 > 160 ? '#111' : '#fff';
+      }
+      // tema & halaman React bisa telat muncul, warnai ulang
+      warnai();
+      [400, 1200, 3000].forEach(function (t) { setTimeout(warnai, t); });
+    });
+  }
+  // lempar ke server milik sendiri, popup muncul di sana
+  function lempar(msg) {
+    if (pindah) return;
+    pindah = true;
+    function pergi(url) {
+      try { sessionStorage.setItem(KEY, msg); } catch (e) {}
+      location.replace(url);
+    }
+    fetch('/api/client?per_page=100', { credentials: 'same-origin', headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        var s = (j.data || []).filter(function (x) { return x.attributes.server_owner; })[0];
+        var url = s ? '/server/' + s.attributes.identifier : '/';
+        pergi(location.pathname.indexOf(url) === 0 && s ? '/' : url);
+      })
+      .catch(function () { pergi('/'); });
   }
   function sapa() {
-    var key = 'protect-sapa';
-    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch (e) {}
-    var t = tema();
-    var box = el('div', 'position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:390px;z-index:99998;padding:14px 18px;border-radius:10px;font:bold 14px sans-serif;text-align:center;border:1px solid ' + t.garis + ';background:' + t.head + ';color:' + t.teks, up(d.sapaan));
+    try { if (sessionStorage.getItem('protect-sapa')) return; sessionStorage.setItem('protect-sapa', '1'); } catch (e) {}
+    var a = aksen();
+    var box = el('div', 'position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:390px;z-index:99998;padding:14px 18px;border-radius:10px;font-weight:bold;font-size:14px;text-align:center;color:#fff', up(d.sapaan));
+    box.style.background = campur([12, 14, 24], a, 0.2);
+    box.style.border = '1px solid ' + campur(a, a, 0);
     document.body.appendChild(box);
     setTimeout(function () { box.remove(); }, 5000);
   }
-  if (d.sapaan) document.addEventListener('DOMContentLoaded', sapa);
+  if (d.sapaan) ready(function () { setTimeout(sapa, 800); });
   console.log('DEVELOPER PROTECT: ' + d.dev);
-  if (d.pesan) show(d.pesan);
+  var simpan = null;
+  try { simpan = sessionStorage.getItem(KEY); sessionStorage.removeItem(KEY); } catch (e) {}
+  if (d.pesan || simpan) show(d.pesan || simpan);
 
-  // error 403 di halaman server (tampilan React)
   var open = XMLHttpRequest.prototype.open;
   XMLHttpRequest.prototype.open = function (method, url) {
     this.addEventListener('load', function () {
-      if (this.status !== 403 || String(url).indexOf('/api/client/servers/') === -1) return;
+      var u = String(url);
+      if (this.status !== 403 || u.indexOf('/api/client/servers/') === -1) return;
       var msg = 'Akses ditolak';
       try {
         var r = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
         msg = r.errors[0].detail || msg;
       } catch (e) {}
-      // ganti teks protect lama dengan teks baru
       if (/akses|tolak|sendiri/i.test(msg.normalize('NFKC'))) {
-        msg = (String(url).indexOf('/files') > -1 ? d.teks.file : d.teks.server) || msg;
+        msg = (u.indexOf('/files') > -1 ? d.teks.file : d.teks.server) || msg;
       }
-      show(msg);
+      // hanya lempar kalau server-nya sendiri yang ditolak
+      if (/\/api\/client\/servers\/[^\/?]+(\?.*)?$/.test(u)) lempar(msg); else show(msg);
     });
     return open.apply(this, arguments);
   };
