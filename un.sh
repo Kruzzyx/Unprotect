@@ -959,6 +959,7 @@ chmod 644 "$REMOTE_PATH"
 echo "✅ Menghapus Proteksi Anti Akses Server 1 berhasil di hapus!"
 echo "📂 Lokasi file: $REMOTE_PATH"
 echo "🔒 Berhasil 100%."
+rm -f /var/www/pterodactyl/storage/app/protect/intip
 __KRUZZY_7__
 }
 
@@ -1017,6 +1018,7 @@ chmod 644 "$REMOTE_PATH"
 echo "✅ Menghapus Proteksi Anti Akses Server 2 berhasil di hapus!"
 echo "📂 Lokasi file: $REMOTE_PATH"
 echo "🔒 Berhasil 100%."
+rm -f /var/www/pterodactyl/storage/app/protect/intip
 __KRUZZY_8__
 }
 
@@ -1228,6 +1230,7 @@ rm -f "$P/app/Http/Middleware/ProtectAdmin.php"
 fi
 cd "$P" && php artisan config:clear </dev/null && php artisan view:clear </dev/null
 echo "✅ Anti intip Detail Server Orang dilepas"
+rm -f /var/www/pterodactyl/storage/app/protect/intip
 __KRUZZY_19__
 }
 
@@ -1236,6 +1239,9 @@ bash <<'__ALERT__'
 #!/bin/bash
 P="/var/www/pterodactyl"
 L="$P/resources/views/layouts/admin.blade.php"
+rm -f /etc/cron.d/kruzzy-protect /usr/local/bin/kruzzy-heal /var/www/pterodactyl/storage/app/protect/intip
+sed -i '/ProtectServer::class/d' "$P/app/Http/Kernel.php"
+rm -f "$P/app/Http/Middleware/ProtectServer.php"
 sed -i '/ProtectAlert::class/d' "$P/app/Http/Kernel.php"
 rm -f "$P/app/Http/Middleware/ProtectAlert.php"
 sed -i "/^@if(session('protect_pesan'))$/,/^@endif$/d" "$L"
