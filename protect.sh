@@ -1920,6 +1920,19 @@ class ProtectAlert
 {
     public function handle(Request $request, Closure $next)
     {
+        // server orang: lempar dari sisi server, halaman error bawaan tidak sempat dimuat
+        $user = $request->user();
+        if ($user && $user->id !== 1 && $request->isMethod('get') && $request->is('server/*')
+            && str_contains((string) @file_get_contents(app_path('Http/Controllers/Api/Client/Servers/ServerController.php')), '$authUser->id !== 1')) {
+            $server = \Pterodactyl\Models\Server::where('uuidShort', $request->segment(2))->first();
+            if ($server && $server->owner_id !== $user->id) {
+                $milik = \Pterodactyl\Models\Server::where('owner_id', $user->id)->orderBy('id')->first();
+
+                return redirect($milik ? '/server/' . $milik->uuidShort : '/')
+                    ->with('protect_pesan', config('protect_teks.server', 'Kamu cuma bisa buka server milik sendiri.'));
+            }
+        }
+
         $response = $next($request);
 
         if (!$request->is('admin/*') || $request->expectsJson()) {
@@ -2046,6 +2059,9 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
   function lempar(msg) {
     if (pindah) return;
     pindah = true;
+    // sembunyikan halaman error bawaan selagi dialihkan
+    var app = document.getElementById('app');
+    if (app) app.style.visibility = 'hidden';
     function pergi(url) {
       try { sessionStorage.setItem(KEY, msg); } catch (e) {}
       location.replace(url);
