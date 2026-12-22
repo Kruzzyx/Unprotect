@@ -1252,59 +1252,17 @@ __KRUZZY_9__
 
 p10() {
 bash <<'__KRUZZY_10__'
-#!/bin/bash
-
-TARGET_FILE="/var/www/pterodactyl/resources/views/templates/base/core.blade.php"
-BACKUP_FILE="${TARGET_FILE}.bak_$(date -u +"%Y-%m-%d-%H-%M-%S")"
-
-echo "🚀 Mengganti isi $TARGET_FILE..."
-
-# Backup dulu file lama
-if [ -f "$TARGET_FILE" ]; then
-  cp "$TARGET_FILE" "$BACKUP_FILE"
-  echo "📦 Backup file lama dibuat di $BACKUP_FILE"
+P="/var/www/pterodactyl"
+C="$P/resources/views/templates/base/core.blade.php"
+if grep -q "Minimal Kalo Create\|protect.popup\"" "$C" 2>/dev/null; then
+  B=$(ls "$C".bak_2???-* 2>/dev/null | sort | head -n1)
+  [ -n "$B" ] && cp "$B" "$C"
 fi
-
-cat > "$TARGET_FILE" << 'EOF'
-@extends('templates/wrapper', [
-    'css' => ['body' => 'bg-neutral-800'],
-])
-
-@section('container')
-    <div id="modal-portal"></div>
-    <div id="app"></div>
-
-    <script>
-      document.addEventListener("DOMContentLoaded", () => {
-        const username = @json(auth()->user()->name?? 'User');
-
-        const message = document.createElement("div");
-        message.innerText = `🚀 Hai ${username}, Minimal Kalo Create Panel Dipake Tolol`;
-        Object.assign(message.style, {
-          position: "fixed",
-          bottom: "20px",
-          right: "20px",
-          background: "rgba(0,0,0,0.75)",
-          color: "#fff",
-          padding: "10px 15px",
-          borderRadius: "10px",
-          fontFamily: "monospace",
-          fontSize: "14px",
-          boxShadow: "0 0 10px rgba(0,0,0,0.3)",
-          zIndex: "9999",
-          opacity: "1",
-          transition: "opacity 1s ease"
-        });
-
-        document.body.appendChild(message);
-        setTimeout(() => message.style.opacity = "0", 3000);
-        setTimeout(() => message.remove(), 4000);
-      });
-    </script>
-@endsection
-EOF
-
-echo "✅ Isi $TARGET_FILE sudah diganti dengan konten baru."
+mkdir -p "$P/storage/app"
+[ -f "$P/storage/app/protect_sapaan" ] || printf '%s' "Halo :nama, selamat datang!" > "$P/storage/app/protect_sapaan"
+chmod 644 "$P/storage/app/protect_sapaan"
+cd "$P" && php artisan view:clear </dev/null
+echo "✅ Popup sapaan terpasang"
 __KRUZZY_10__
 }
 
@@ -1619,14 +1577,14 @@ class ProtectAdmin
         if ($user && $user->id !== 1) {
             foreach (['nests', 'databases', 'mounts', 'locations', 'nodes'] as $menu) {
                 if (file_exists(storage_path("app/protect/$menu")) && $request->is("admin/$menu", "admin/$menu/*")) {
-                    return redirect('/admin')->with('protect_pesan', config("protect.pesan.$menu", 'Akses ditolak'));
+                    return redirect('/admin')->with('protect_pesan', config("protect_teks.$menu", 'Akses ditolak'));
                 }
             }
 
             if (file_exists(storage_path('app/protect/servers')) && $request->is('admin/servers/view/*')) {
                 $server = \Pterodactyl\Models\Server::find((int) $request->segment(4));
                 if ($server && $server->owner_id !== $user->id) {
-                    return redirect('/admin')->with('protect_pesan', config('protect.pesan.servers', 'Itu server punya orang lain.'));
+                    return redirect('/admin')->with('protect_pesan', config('protect_teks.servers', 'Server ini bukan milik kamu.'));
                 }
             }
         }
@@ -1969,17 +1927,20 @@ class ProtectAlert
         }
 
         $e = $response->exception ?? null;
+        $baru = config('protect_teks.' . $request->segment(2)) ?: config('protect_teks.umum', 'Akses ditolak');
 
         // pesan dari protect lama (DisplayException)
         if ($e instanceof \Pterodactyl\Exceptions\DisplayException) {
             $request->session()->forget('alert_messages');
 
-            return redirect()->back()->with('protect_pesan', $e->getMessage());
+            $lama = $e->getMessage();
+
+            return redirect()->back()->with('protect_pesan', preg_match('/ID 1|Akses ditolak/i', $lama) ? $baru : $lama);
         }
 
         // pesan dari protect lama (abort 403)
         if ($response->getStatusCode() === 403) {
-            return redirect('/admin')->with('protect_pesan', ($e ? $e->getMessage() : '') ?: 'Akses ditolak');
+            return redirect('/admin')->with('protect_pesan', $baru);
         }
 
         return $response;
@@ -2001,6 +1962,9 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
         'judul' => config('protect.judul', 'Akses Gagal'),
         'tombol' => config('protect.tombol', 'Oke'),
         'pesan' => session('protect_pesan'),
+        'teks' => config('protect_teks', []),
+        'sapaan' => auth()->check() && is_file(storage_path('app/protect_sapaan'))
+            ? str_ireplace(':nama', auth()->user()->name_first ?? '', trim(file_get_contents(storage_path('app/protect_sapaan')))) : '',
     ];
 @endphp
 <script>
@@ -2013,28 +1977,55 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
     if (text) e.textContent = text;
     return e;
   }
+  function rgb(c) { var m = String(c).match(/[\d.]+/g); return m && (m.length < 4 || +m[3] > 0) ? m.slice(0, 3).map(Number) : null; }
+  function mix(a, b, p) { return 'rgb(' + a.map(function (x, i) { return Math.round(x + (b[i] - x) * p); }).join(',') + ')'; }
+  // warna diambil dari tema panel yang lagi dipakai
+  function tema() {
+    var w = document.querySelector('.content-wrapper');
+    var bg = (w && rgb(getComputedStyle(w).backgroundColor)) || rgb(getComputedStyle(document.body).backgroundColor) || [51, 64, 77];
+    var gelap = bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 < 140;
+    var putih = [255, 255, 255], hitam = [0, 0, 0];
+    return {
+      bg: mix(bg, bg, 0),
+      card: mix(bg, putih, gelap ? 0.08 : 0.9),
+      head: mix(bg, hitam, gelap ? 0.25 : 0.08),
+      teks: gelap ? '#f5f7fa' : '#1f2933',
+      teks2: gelap ? '#cbd2d9' : '#52606d',
+      garis: gelap ? 'rgba(255,255,255,.12)' : 'rgba(0,0,0,.12)'
+    };
+  }
   function show(msg) {
     if (!document.body) return document.addEventListener('DOMContentLoaded', function () { show(msg); });
     var old = document.getElementById('protect-popup');
     if (old) old.remove();
-    var bg = el('div', 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:16px');
+    var t = tema(), server = location.pathname.indexOf('/server/') === 0;
+    // di halaman server, latar penuh supaya kotak error bawaan tidak dobel
+    var bg = el('div', 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;display:flex;align-items:center;justify-content:center;padding:16px;background:' + (server ? t.bg : 'rgba(0,0,0,.65)'));
     bg.id = 'protect-popup';
-    var card = el('div', 'background:#fff;border-radius:10px;overflow:hidden;width:100%;max-width:340px;text-align:center;font-family:sans-serif');
-    var body = el('div', 'padding:16px 20px 20px');
-    var btn = el('button', 'display:block;width:100%;border:0;border-radius:6px;background:#a32d2d;color:#fff;padding:10px;font-size:14px;font-weight:bold', up(d.tombol));
+    var card = el('div', 'border-radius:14px;overflow:hidden;width:100%;max-width:390px;text-align:center;font-family:sans-serif;border:1px solid ' + t.garis + ';background:' + t.card);
+    var body = el('div', 'padding:20px 24px 24px');
+    var btn = el('button', 'display:block;width:100%;border:0;border-radius:8px;background:#0967d2;color:#fff;padding:13px;font-size:16px;font-weight:bold', up(d.tombol));
     btn.type = 'button';
     btn.onclick = function () {
-      bg.remove();
-      if (location.pathname.indexOf('/server/') === 0) location.href = '/';
+      if (server) location.href = '/'; else bg.remove();
     };
-    card.appendChild(el('div', 'background:#a32d2d;color:#fff;padding:12px;font-size:36px', '\u26A0'));
-    body.appendChild(el('div', 'color:#222;font-size:17px;font-weight:bold', up(d.judul) + ' BY @' + d.dev));
-    body.appendChild(el('div', 'color:#555;font-size:13px;margin:8px 0 16px', up(msg)));
+    card.appendChild(el('div', 'color:#f86a6a;padding:18px;font-size:46px;line-height:1.1;background:' + t.head, '\u26A0'));
+    body.appendChild(el('div', 'font-size:19px;font-weight:bold;color:' + t.teks, up(d.judul) + ' BY @' + d.dev));
+    body.appendChild(el('div', 'font-size:15px;line-height:1.5;margin:10px 0 20px;color:' + t.teks2, up(msg)));
     body.appendChild(btn);
     card.appendChild(body);
     bg.appendChild(card);
     document.body.appendChild(bg);
   }
+  function sapa() {
+    var key = 'protect-sapa';
+    try { if (sessionStorage.getItem(key)) return; sessionStorage.setItem(key, '1'); } catch (e) {}
+    var t = tema();
+    var box = el('div', 'position:fixed;left:16px;right:16px;bottom:20px;margin:auto;max-width:390px;z-index:99998;padding:14px 18px;border-radius:10px;font:bold 14px sans-serif;text-align:center;border:1px solid ' + t.garis + ';background:' + t.head + ';color:' + t.teks, up(d.sapaan));
+    document.body.appendChild(box);
+    setTimeout(function () { box.remove(); }, 5000);
+  }
+  if (d.sapaan) document.addEventListener('DOMContentLoaded', sapa);
   console.log('DEVELOPER PROTECT: ' + d.dev);
   if (d.pesan) show(d.pesan);
 
@@ -2048,6 +2039,10 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
         var r = this.responseType === 'json' ? this.response : JSON.parse(this.responseText);
         msg = r.errors[0].detail || msg;
       } catch (e) {}
+      // ganti teks protect lama dengan teks baru
+      if (/akses|tolak|sendiri/i.test(msg.normalize('NFKC'))) {
+        msg = (String(url).indexOf('/files') > -1 ? d.teks.file : d.teks.server) || msg;
+      }
       show(msg);
     });
     return open.apply(this, arguments);
@@ -2057,6 +2052,25 @@ cat > "$P/resources/views/protect/popup.blade.php" <<'EOF'
 EOF
 printf '%s' "${DEV:-KruzzyX}" > "$P/storage/app/protect_developer"
 chmod 644 "$P/storage/app/protect_developer"
+[ -f "$P/config/protect_teks.php" ] || cat > "$P/config/protect_teks.php" <<'EOF'
+<?php
+return [
+    'users' => 'Data pengguna dikunci oleh developer.',
+    'settings' => 'Pengaturan panel dikunci oleh developer.',
+    'api' => 'Halaman Application API dikunci.',
+    'servers' => 'Server ini bukan milik kamu.',
+    'nodes' => 'Area Nodes khusus developer.',
+    'locations' => 'Area Locations khusus developer.',
+    'nests' => 'Area Nests khusus developer.',
+    'databases' => 'Area Databases khusus developer.',
+    'mounts' => 'Area Mounts khusus developer.',
+    'server' => 'Kamu cuma bisa buka server milik sendiri.',
+    'file' => 'File di server ini bukan punya kamu.',
+    'umum' => 'Fitur ini dikunci oleh developer.',
+];
+EOF
+[ -n "$SAPAAN" ] && printf '%s' "$SAPAAN" > "$P/storage/app/protect_sapaan"
+true
 for f in "$L" "$W"; do
   [ -f "$f" ] || { echo "⚠️ Tidak ada: $f"; continue; }
   [ -f "$f.orig_kruzzy" ] || cp "$f" "$f.orig_kruzzy"
@@ -2070,6 +2084,8 @@ __ALERT__
 read -rp "INPUT DEVELOPER PROTECT [KruzzyX]: " DEV
 DEV=$(printf '%s' "${DEV#@}" | tr -cd 'A-Za-z0-9_.-')
 export DEV="${DEV:-KruzzyX}"
+read -rp "INPUT POPUP SAPAAN (:nama = nama user, Enter = lewati): " SAPAAN
+export SAPAAN
 
 while true; do
 echo; echo "===== KRUZZY PROTECT ====="
@@ -2097,8 +2113,9 @@ echo "[x] Keluar"
 read -rp "Pilih (contoh: 5 atau 1 3 14): " pilih || break
 [[ "$pilih" =~ ^[xX]$ ]] && break
 semua=0
-[ "$pilih" = "0" ] && semua=1 && pilih="1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19"
+[ "$pilih" = "0" ] && semua=1 && pilih="1 2 3 4 5 6 7 8 9 10 11 13 14 15 16 17 18 19"
 alert_popup >/dev/null || echo "⚠️ Alert gagal dipasang"
+[[ " $pilih " == *" 13 "* && $semua = 0 ]] && pilih="$pilih 14 15 16 17 18"
 for n in $pilih; do
   if [[ "$n" =~ ^([1-9]|1[0-9])$ ]]; then echo; echo ">>> [$n]"; "p$n" || echo "❌ [$n] gagal"; else echo "Pilihan $n tidak ada"; fi
 done
