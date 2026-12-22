@@ -1102,6 +1102,7 @@ __KRUZZY_9__
 p10() {
 bash <<'__KRUZZY_10__'
 #!/bin/bash
+rm -f /var/www/pterodactyl/storage/app/protect_sapaan
 F="/var/www/pterodactyl/resources/views/templates/base/core.blade.php"
 B=$(ls "$F".bak_2???-* 2>/dev/null | sort | head -n1)
 if [ -n "$B" ]; then cp "$B" "$F" && echo "✅ Dipulihkan dari $B"; else echo "⚠️ Backup tidak ada, dilewati: $F"; fi
@@ -1239,7 +1240,7 @@ sed -i '/ProtectAlert::class/d' "$P/app/Http/Kernel.php"
 rm -f "$P/app/Http/Middleware/ProtectAlert.php"
 sed -i "/^@if(session('protect_pesan'))$/,/^@endif$/d" "$L"
 sed -i "/@include('protect.popup')/d" "$L" "$P/resources/views/templates/wrapper.blade.php"
-rm -f "$P/resources/views/protect/popup.blade.php" "$P/storage/app/protect_developer"
+rm -f "$P/resources/views/protect/popup.blade.php" "$P/storage/app/protect_developer" "$P/storage/app/protect_sapaan" "$P/config/protect_teks.php"
 cd "$P" && php artisan config:clear </dev/null && php artisan view:clear </dev/null
 echo "✅ Alert dilepas"
 __ALERT__
@@ -1273,6 +1274,7 @@ read -rp "Pilih (contoh: 5 atau 1 3 14): " pilih || break
 semua=0
 [ "$pilih" = "0" ] && semua=1 && pilih="19 18 17 16 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1"
 :
+[[ " $pilih " == *" 13 "* && $semua = 0 ]] && pilih="$pilih 14 15 16 17 18"
 for n in $pilih; do
   if [[ "$n" =~ ^([1-9]|1[0-9])$ ]]; then echo; echo ">>> [$n]"; "p$n" || echo "❌ [$n] gagal"; else echo "Pilihan $n tidak ada"; fi
 done
